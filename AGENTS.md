@@ -51,7 +51,7 @@ Before editing, check whether the task touches one of these areas and read the g
 - CLI vs MCP environment setup, `.env`, OS keychain / `auth` commands, user config, or `op run`: `docs/guides/configuration.md`
 - Fetching, SSRF, secrets, or delivery: `docs/guides/security.md`
 - Tests, fixtures, or live-vs-mocked boundaries: `docs/guides/testing.md`
-- TODO Release (`docs/guides/release.md`): changesets, npm publishing, and standalone binaries; write it when the toolkit gets its first release workflow.
+- Standalone CLI releases and signing: `docs/guides/release.md`.
 
 ## Skills
 

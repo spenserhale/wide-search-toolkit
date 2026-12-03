@@ -23,6 +23,12 @@ The CLI and MCP server are thin consumers. All API and ranking logic lives in th
 
 ## Quick start
 
+Download a standalone CLI for your platform from [GitHub Releases](../../releases).
+The release workflow signs and notarizes the macOS builds for Apple Silicon and Intel.
+See the [release guide](docs/guides/release.md) for artifact names and checksum verification.
+
+To install from a source checkout:
+
 ```bash
 bun install
 bash scripts/install.sh            # build and symlink wide-search into ~/.local/bin
@@ -44,7 +50,7 @@ wide-search fetch https://example.com/article --json      # full page text
 wide-search agent-context --json                          # machine-readable CLI surface
 ```
 
-Run from the repo with `bun run dev:cli -- ...`, or build the binary with `bun run build` and run `node packages/cli/dist/bin.js ...`.
+Run from the repo with `bun run dev:cli -- ...`, or build with `bun run build` and run `node packages/cli/dist/bin.js ...`.
 
 ## Vendors
 

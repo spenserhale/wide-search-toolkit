@@ -60,6 +60,7 @@ One query should be able to use several independent search indexes without the c
 ### Surfaces
 
 - The CLI exposes `search`, `fetch`, `vendors`, `auth set|list|delete|migrate`, `config show`, `cache clear|stats`, `agent-context`, and `feedback`.
+- GitHub Releases provide standalone CLI binaries with SHA256 checksums. Apple Silicon and Intel macOS binaries carry Developer ID signatures and Apple notarization.
 - The MCP server exposes `search_wide`, `fetch_pages`, and `list_vendors`.
 - `agent-context` and `wide-search-cli/SKILL.md` are derived from the live Stricli route tree.
 
@@ -75,6 +76,7 @@ One query should be able to use several independent search indexes without the c
 - `auth` set/list/delete/migrate store trimmed values, honor `--dry-run`, flag shadowed keys, never emit values, skip existing keys on migrate, and leave env keys alone (`packages/cli/tests/auth.test.ts`); the CLI refuses `auth set` without a TTY or `--stdin`, refuses `--stdin` for a two-key vendor without `--key`, and requires `--yes` for `auth delete` (`packages/cli/tests/cli.e2e.test.ts`).
 - HTML extraction and SSRF address checks hold; page fetching blocks private targets by default, follows redirects, decompresses gzip, truncates oversized bodies, and enforces the aggregate cap (`packages/sdk/tests/fetch.test.ts`).
 - The CLI emits agent context, lists nine vendors with no credentials, exits 3 on no configured vendor, and rejects two format flags (`packages/cli/tests/cli.e2e.test.ts`).
+- The Release workflow checks that the standalone CLI reports the package version and ignores Bun's automatic preload and dotenv files. It verifies the macOS signatures and waits for notarization before uploading release assets.
 - The MCP server registers the three tools with read-only annotations and bounded JSON text output, and a stdio client can list tools and call `list_vendors` (`packages/mcp/src/tools/register.test.ts`, `packages/mcp/src/tools/stdio.e2e.test.ts`).
 - The opt-in live E2E suite verifies the five 1Password-backed adapters (Exa, Tavily, Parallel, Firecrawl, TinyFish) through both the CLI and a real MCP stdio client, with keys injected in memory by `op inject` and never written to disk (`packages/cli/tests/op.e2e.test.ts`, `packages/mcp/tests/op.e2e.test.ts`).
 

@@ -1,0 +1,209 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "macos-signing-test-*"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build"
+        required: true
+        type: string
+
+concurrency:
+  group: binary-release-${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+
+jobs:
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WIDE_SEARCH_KEYCHAIN: "0"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Check the tag matches the CLI version
+        if: startsWith(env.TAG, 'v')
+        run: test "$TAG" = "v$(jq -r .version packages/cli/package.json)"
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun test
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: bun-darwin-arm64, asset: wide-search-darwin-arm64 }
+          - { target: bun-darwin-x64, asset: wide-search-darwin-x64 }
+          - { target: bun-linux-arm64, asset: wide-search-linux-arm64 }
+          - { target: bun-linux-x64, asset: wide-search-linux-x64 }
+          - { target: bun-windows-x64, asset: wide-search-windows-x64.exe }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run --filter '@wide-search-toolkit/sdk' build:js
+      - name: Compile CLI
+        run: |
+          bun build ./packages/cli/src/bin.ts \
+            --compile \
+            --no-compile-autoload-bunfig \
+            --no-compile-autoload-dotenv \
+            --minify \
+            --target=${{ matrix.target }} \
+            --outfile dist/${{ matrix.asset }}
+
+      - name: Check the standalone CLI in a working directory with Bun settings
+        if: matrix.target == 'bun-linux-x64'
+        env:
+          WIDE_SEARCH_KEYCHAIN: "0"
+        run: |
+          bin="$GITHUB_WORKSPACE/dist/${{ matrix.asset }}"
+          expected_version=$(jq -r .version packages/cli/package.json)
+          work=$(mktemp -d)
+          cd "$work"
+          printf 'preload = ["./preload.js"]\n' > bunfig.toml
+          printf 'require("node:fs").writeFileSync("preload-ran", "1");\n' > preload.js
+          printf 'EXA_API_KEY=compile-autoload-probe\n' > .env.local
+          test "$("$bin" --version)" = "$expected_version"
+          "$bin" config show --json > config.json
+          test ! -e preload-ran
+          jq -e '.credential_sources.EXA_API_KEY == "missing"' config.json
+
+      - name: Stage unsigned macOS binary
+        if: startsWith(matrix.target, 'bun-darwin-')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+      - name: Checksum non-macOS binary
+        if: ${{ !startsWith(matrix.target, 'bun-darwin-') }}
+        working-directory: dist
+        run: shasum -a 256 ${{ matrix.asset }} > ${{ matrix.asset }}.sha256
+
+      - name: Stage non-macOS binary for release
+        if: ${{ !startsWith(matrix.target, 'bun-darwin-') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: binaries-${{ matrix.asset }}
+          path: |
+            dist/${{ matrix.asset }}
+            dist/${{ matrix.asset }}.sha256
+          if-no-files-found: error
+
+  sign-macos:
+    name: Sign macOS (${{ matrix.arch }})
+    if: github.repository == 'spenserhale/wide-search-toolkit'
+    needs: build
+    runs-on: macos-26-intel
+    timeout-minutes: 75
+    environment: macos-release
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - name: Check out pinned signing action
+        shell: bash
+        run: |
+          git init .release-signing
+          git -C .release-signing remote add origin https://github.com/spenserhale/t3code.git
+          git -C .release-signing sparse-checkout set .github/actions/macos-distribution
+          git -C .release-signing fetch --no-tags --depth 1 --filter=blob:none origin a6f9bc456a79a2eea5b08f75c51ceb92afe45c10
+          git -C .release-signing checkout --detach FETCH_HEAD
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-wide-search-darwin-${{ matrix.arch }}
+          path: unsigned
+
+      - run: chmod +x unsigned/wide-search-darwin-${{ matrix.arch }}
+
+      - name: Sign and notarize CLI
+        uses: ./.release-signing/.github/actions/macos-distribution
+        with:
+          payload: unsigned/wide-search-darwin-${{ matrix.arch }}
+          identifier: com.spenser.wide-search-toolkit
+          output: release-assets/wide-search-darwin-${{ matrix.arch }}.zip
+          team-id: "5MFFMLX94Y"
+          certificate: ${{ secrets.MACOS_CERTIFICATE }}
+          certificate-password: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          apple-id: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          notary-password: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+
+      - name: Restore standalone assets and generate checksums
+        working-directory: release-assets
+        shell: bash
+        run: |
+          asset=wide-search-darwin-${{ matrix.arch }}
+          ditto -x -k "$asset.zip" .
+          codesign --verify --strict "$asset"
+          shasum -a 256 "$asset" > "$asset.sha256"
+          shasum -a 256 "$asset.zip" > "$asset.zip.sha256"
+
+      - name: Smoke test signed Intel CLI
+        if: matrix.arch == 'x64'
+        timeout-minutes: 2
+        working-directory: release-assets
+        env:
+          WIDE_SEARCH_KEYCHAIN: "0"
+        run: ./wide-search-darwin-x64 --help
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: binaries-wide-search-darwin-${{ matrix.arch }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release assets
+    if: startsWith(github.event.release.tag_name || inputs.tag || github.ref_name, 'v')
+    needs: [build, sign-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: binaries-*
+          path: release-assets
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: ${{ env.TAG }}
+          prerelease: ${{ contains(env.TAG, '-') }}
+          generate_release_notes: true
+          files: release-assets/*
+          fail_on_unmatched_files: true
